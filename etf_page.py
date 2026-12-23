@@ -97,6 +97,79 @@ def same_index(fund, by_isin, n=6):
     return sorted(pool, key=lambda x: (x['cost'], -(x['aum'] or 0)))[:n]
 
 
+# (field, label, kind, higher is better)
+PEER_MEASURES = [('cost', 'Cost a year', 'pct2', False), ('r1', '1 year return', 'pct', True),
+                 ('r3', '3 year return', 'pct', True), ('r5', '5 year return', 'pct', True),
+                 ('vol', 'One month volatility', 'pct2', False), ('top', 'Top 10 weight', 'pct', False),
+                 ('aum', 'Assets', 'money', True), ('trd', 'Traded a day', 'money', True)]
+NO_PEERS = ('Leveraged and inverse', 'Not classified', 'Single stock products')
+
+
+def show(v, kind):
+    return money(v) if kind == 'money' else pct(v, 2 if kind == 'pct2' else 1)
+
+
+def peer_stats(fund, by_isin):
+    """Quartiles of the rated funds doing the same job on the same side, and where this one sits."""
+    if fund['g'] in NO_PEERS:
+        return {}
+    pool = [x for x in by_isin.values() if x['g'] == fund['g'] and side(x) == side(fund) and x['sc'] is not None]
+    out = {}
+    for key, _, _, higher in PEER_MEASURES:
+        v = sorted(x[key] for x in pool if x[key] is not None)
+        if len(v) < 5:
+            continue
+        def at(q):
+            i = q * (len(v) - 1)
+            return v[int(i)] + (v[min(int(i) + 1, len(v) - 1)] - v[int(i)]) * (i - int(i))
+        q1, q2, q3, me = at(.25), at(.5), at(.75), fund[key]
+        band = None
+        if me is not None:
+            band = 'on the median' if me == q2 else ('better' if (me > q2) == higher else 'worse') + ' than the median'
+            if (me >= q3 if higher else me <= q1) and me != q2:
+                band = 'best quarter'
+            elif (me <= q1 if higher else me >= q3) and me != q2:
+                band = 'weakest quarter'
+        out[key] = {'p25': q1, 'median': q2, 'p75': q3, 'n': len(v), 'band': band or '-'}
+    return out
+
+
+def peer_sides(ctx):
+    """The measures on which the fund beats its peer group median, and those on which it does not."""
+    good, bad = [], []
+    for key, label, _, higher in PEER_MEASURES:
+        v, s = ctx['f'][key], ctx['stats'].get(key)
+        if v is None or not s or v == s['median']:
+            continue
+        (good if (v > s['median']) == higher else bad).append(label[0].lower() + label[1:])
+    return good, bad
+
+
+def peer_reading(ctx):
+    good, bad = peer_sides(ctx)
+    n = len(good) + len(bad)
+    if not n:
+        return 'There are too few rated funds in this group to compare with.'
+    say = f'Ahead of the peer group median on {len(good)} of {n} measures'
+    return say + (': ' + ', '.join(good) if good else '') + '.' + (f' Behind on {", ".join(bad)}.' if bad else '')
+
+
+def peer_bars(ctx):
+    """The company page's bars: navy for the fund, a gold line for the peer group median."""
+    rows = ''
+    for key, label, kind, _ in PEER_MEASURES:
+        v, s = ctx['f'][key], ctx['stats'].get(key)
+        if v is None or not s or s['median'] <= 0:
+            continue
+        wide = max(v, 0) / s['median'] * pg.MEDIAN_AT
+        cap = ('<span style="position:absolute;right:4px;top:3px;font-size:9px;font-weight:700;color:#fff">&#9656;</span>'
+               if wide > 100 else '')
+        rows += (f'<div class="brow"><div class="bl">{label}</div><div class="bt"><i style="width:{min(wide, 100):.1f}%"></i>'
+                 f'<u style="left:{pg.MEDIAN_AT:.0f}%"></u>{cap}</div><div class="bv num">{show(v, kind)}</div>'
+                 f'<div class="bp num">{show(s["median"], kind)}</div></div>')
+    return rows
+
+
 def look_through(holdings, stocks, yahoo_map):
     """Match the fund's largest holdings to the stock screener: who is superinvestor held,
     and the quality and price of the part we can see."""
@@ -134,7 +207,7 @@ def compute(fund, feed, by_isin, symbol, hist, profile, bench, stocks=None, yaho
     ctx = ipg.compute(entry, None, hist, profile, bench)
     show, rank, of = peers(fund, by_isin)
     ctx.update({'f': fund, 'symbol': symbol, 'pillars': figures(fund, feed), 'peers': show, 'rank': rank,
-                'rank_of': of, 'same': same_index(fund, by_isin), 'alt': by_isin.get(fund.get('alt')),
+                'rank_of': of, 'stats': peer_stats(fund, by_isin), 'same': same_index(fund, by_isin), 'alt': by_isin.get(fund.get('alt')),
                 'as_of': feed.get('as_of'), 'marquee_as_of': feed.get('marquee_as_of'),
                 'preferred': feed['preferred'], 'acceptable': feed['acceptable'],
                 'screener': feed.get('screener') or 'https://wealthmics.github.io/ETF-Screener/',
@@ -292,6 +365,13 @@ def build(ctx):
     H.append(_verdict(ctx))
 
     LEFT, RAIL, WIDE = [], [], []
+    bars = peer_bars(ctx)
+    if bars:
+        n = max(s['n'] for s in ctx['stats'].values())
+        LEFT.append(f'<div class="card"><span class="src">TradingView, {esc(ctx["as_of"])}</span><h2>Against its peer group</h2>'
+                    f'<div class="sub">Navy bar is the fund, gold line is the {esc(x["g"])} median, taken across all {n:,} rated '
+                    f'{"US listed" if side(x) == "US" else "UCITS"} funds in the group.</div>{bars}'
+                    f'<div class="legend"><i></i>fund<u></u>peer group median</div>{read(esc(peer_reading(ctx)))}</div>')
     if live:
         risk_ctx = {'ccy': ctx.get('ccy'), 'bench_ok': ctx.get('bench') is not None, 'noun': 'the fund'}
         current = '5Y' if '5Y' in ctx['spans'] else ctx['spans'][-1]
@@ -305,7 +385,7 @@ def build(ctx):
         LEFT.append('<div class="card"><h2>Price, drawdown and risk</h2><div class="body-text">Yahoo returned no price '
                     'history for this fund, so the chart and drawdowns are missing. Everything else on the page comes '
                     'from the ETF screener and is unaffected.</div></div>')
-    if ctx['peers'] and x['g'] not in ('Leveraged and inverse', 'Not classified'):
+    if ctx['peers'] and x['g'] not in NO_PEERS:
         WIDE.append(f'<div class="card wide"><span class="src">MICS ETF screener</span><h2>Against its peers</h2>'
                     f'<div class="sub">The best scored {"US listed" if side(x) == "US" else "UCITS"} funds in '
                     f'{esc(x["g"])}. Returns are in US dollars.</div>{_peer_table(ctx["peers"], x["isin"])}</div>')
@@ -352,11 +432,20 @@ def build(ctx):
                     + kv('Dividends', {'Distributes': 'Paid out', 'Reinvests': 'Reinvested'}.get(a['pay'], 'n/a'))
                     + kv('Registered in', esc(a['dom'] or 'n/a'))
                     + note('A European fund avoids US estate tax exposure in most cases. A tax adviser should confirm.') + '</div>')
+    ret = [('Year to date', x['ytd']), ('One month', x['p1']), ('Three months', x['p3']), ('Six months', x['p6']), ('One year', x['r1']),
+           ('Three years, a year', x['r3']), ('Five years, a year', x['r5'])]
+    if any(v is not None for _, v in ret):
+        RAIL.append(f'<div class="card"><span class="src">TradingView, {esc(ctx["as_of"])}</span><h2>Returns</h2><div class="sub">US dollars. '
+                    'One year and longer include dividends</div>' + ''.join(
+                        f'<div class="kv"><span class="k">{k}</span><span class="v num {"up" if v > 0 else "down" if v < 0 else ""}">{pct(v, 1)}</span></div>'
+                        for k, v in ret if v is not None) + '</div>')
     if x['stage'] or x['mom'] is not None:
         mark = {'1': 'Yes', '0': 'No'}
-        RAIL.append('<div class="card"><h2>Momentum</h2>' + kv('Stage', esc(x['stage'])) + kv('Score', f'{x["mom"]} of 100')
+        RAIL.append('<div class="card"><h2>Trend</h2>' + kv('Stage', esc(x['stage'])) + kv('Score', f'{x["mom"]} of 100')
                     + ''.join(kv(lab, mark.get(x['cond'][i], 'No data')) for i, lab in enumerate(CONDITIONS))
-                    + kv('1 month', pct(x['p1'], 1)) + kv('3 months', pct(x['p3'], 1)) + kv('6 months', pct(x['p6'], 1))
+                    + (kv('Against the 50 day average', pct((x['px'] / x['e50'] - 1) * 100, 1)) if x['px'] and x['e50'] else '')
+                    + (kv('Against the 200 day average', pct((x['px'] / x['e200'] - 1) * 100, 1)) if x['px'] and x['e200'] else '')
+                    + (kv('RSI, 14 day', f'{x["rsi"]:.0f}') if x['rsi'] is not None else '')
                     + note('All six conditions must hold for an Early reading. Same rules as the stock screener.') + '</div>')
     RAIL.append('<div class="card"><h2>The fund</h2>' + kv('Age', 'n/a' if x['age'] is None else f'{x["age"]:.1f} years')
                 + kv('Holdings', f(x['nh'], 'int')) + kv('Top 10 weight', pct(x['top'], 1))
@@ -365,7 +454,7 @@ def build(ctx):
                 + kv('Currency', esc(x['hedge'] or 'n/a')) + kv('Leverage', esc(x['lev'] or 'n/a'))
                 + (kv('3 month flows', pct(x['f3'], 1)) + kv('1 year flows', pct(x['f12'], 1)) if x['type'] == 'US' else '')
                 + note(f'Index: {esc(x["ix"] or "not given")}.') + '</div>')
-    RAIL.append('<div class="card"><h2>Superinvestors</h2>' + (
+    RAIL.append('<div class="card"><h2>Superinvestor ownership</h2>' + (
         kv('Holding this fund', x['mh']) + kv('Largest position', pct(x['mt'], 1)) + kv('Reading', esc(x['mk']))
         + ''.join(kv(esc(h[0]), pct(h[1], 1)) for h in x.get('hb') or [])
         + note({'Specific exposure': 'A deliberate choice of this market or theme.',

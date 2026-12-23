@@ -996,7 +996,11 @@ def run_etf(isin, ticker):
                          spy if (spy := load_history('SPY')) is not None else load_benchmark(), stocks, load_yahoo_map())
     html = ep.build(ctx)
     st.markdown(html, unsafe_allow_html=True)
-    stem = f'MICS_{re.sub(r"[^A-Za-z0-9]+", "-", str(fund["t"])).strip("-")}_ETF_{datetime.date.today():%Y-%m-%d}'
+    stem = f'MICS_{re.sub(r"[^A-Za-z0-9]+", "-", str(fund["t"])).strip("-")}_ETF_analysis_{datetime.date.today():%Y-%m-%d}'
+    ctx['show_opinion'] = st.checkbox(
+        'Include the Preferred, Acceptable or Weak verdict in the Excel and PowerPoint files',
+        value=False, help='Off by default, as on the company page: a rating sent to a client can count as an '
+                          'investment recommendation. The score and pillars are always included.')
     c1, c2, c3 = st.columns(3)
     try:
         import etf_exports as ex
