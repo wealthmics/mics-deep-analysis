@@ -659,7 +659,7 @@ def render_landing(st, feed, sector_stats, screener_url=FEED_BASE):
                 unsafe_allow_html=True)
     index_picker('land')
 
-    st.markdown(pg.section('Analyse an ETF', 'US listed funds, UCITS and ETCs'), unsafe_allow_html=True)
+    st.markdown(pg.section('Analyse an ETF', 'US listed ETFs and UCITS'), unsafe_allow_html=True)
     e1, e2 = st.columns([4, 1])
     e1.markdown(pg.lede('Every fund scored against its own peer group on cost, strength, momentum, risk and '
                         'return, holdings and flows, with a UCITS alternative for US funds.'),
@@ -968,7 +968,8 @@ def run_etf(isin, ticker):
         same = [x for x in by_isin.values() if str(x['t']).upper() == ticker.upper()]
         fund = max(same, key=lambda x: (x['type'] == 'US', x['aum'] or 0)) if same else None
     if fund is None:
-        st.warning(f'{isin or ticker} is not in the ETF feed.')
+        st.warning(f'{isin or ticker} is not in the ETF feed. It covers US listed ETFs and UCITS funds. Exchange traded notes and '
+                   'commodities (ETNs, ETCs) and India funds are left out.')
         render_etf_home()
         return
     with st.spinner(f'Loading {fund["t"]}...'):
@@ -984,7 +985,9 @@ def run_etf(isin, ticker):
             stocks = load_tv_feed()
         except Exception:
             stocks = {}
-        ctx = ep.compute(fund, feed, by_isin, symbol, hist, profile, load_benchmark(), stocks, load_yahoo_map())
+        ctx = ep.compute(fund, feed, by_isin, symbol, hist, profile,
+                         # SPY, not the index level: fund prices here include dividends, so the S&P must too
+                         spy if (spy := load_history('SPY')) is not None else load_benchmark(), stocks, load_yahoo_map())
     html = ep.build(ctx)
     st.markdown(html, unsafe_allow_html=True)
     stem = f'MICS_{re.sub(r"[^A-Za-z0-9]+", "-", str(fund["t"])).strip("-")}_ETF_{datetime.date.today():%Y-%m-%d}'

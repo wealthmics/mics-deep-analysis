@@ -32,6 +32,11 @@ STAGE_SAYS = {
 }
 
 
+LAYOUT = ('<style>.an.etf .grid>div>.card{flex:0 0 auto}.an.etf .wide{margin-top:12px;overflow-x:auto}'
+          '.an.etf .wide td,.an.etf .wide th{padding-left:10px;padding-right:10px}'
+          '.an.etf .wide td:first-child{min-width:260px}</style>')
+
+
 def funds(feed):
     cols = feed['cols']
     return {r[0]: dict(zip(cols, r)) for r in feed['rows']}
@@ -74,12 +79,20 @@ def peers(fund, by_isin, n=8):
     return show, rank, len(pool)
 
 
+def _plain(ix):
+    """One index is written several ways: 'MSCI World Index - USD - Benchmark TR Net', 'MSCI World'."""
+    t = re.sub(r' - (benchmark .*|usd|eur|gbp|chf|jpy)(?= -|$)', '', ix.lower())
+    t = re.sub(r' - (usd|eur|gbp|chf|jpy)$', '', t)
+    return re.sub(r'\s+', ' ', re.sub(r'\bindex\b', '', t)).strip(' -')
+
+
 def same_index(fund, by_isin, n=6):
     """Other funds on exactly the same index, cheapest first."""
     ix = fund.get('ix')
     if not ix or 'No Underlying' in ix:
         return []
-    pool = [x for x in by_isin.values() if x['ix'] == ix and x['isin'] != fund['isin'] and x['lev'] == fund['lev']
+    pool = [x for x in by_isin.values() if x['ix'] and _plain(x['ix']) == _plain(ix) and x['isin'] != fund['isin'] and x['lev'] == fund['lev']
+            and x['hedge'] == fund['hedge']
             and x['cost'] is not None and (x['aum'] or 0) >= 5e7]
     return sorted(pool, key=lambda x: (x['cost'], -(x['aum'] or 0)))[:n]
 
@@ -246,7 +259,7 @@ def build(ctx):
     x, fd = ctx['f'], ctx['fund']
     kv = lambda k, v: f'<div class="kv"><span class="k">{k}</span><span class="v num">{v}</span></div>'
     live = ctx.get('primary') is not None
-    H = [pg.CSS, '<div class="an">', f'<div class="printhead"><span>MICS International, internal research</span>'
+    H = [pg.CSS, LAYOUT, '<div class="an etf">', f'<div class="printhead"><span>MICS International, internal research</span>'
          f'<span>ETF data {esc(ctx["as_of"])}</span></div>']
     meta = '<span class="sep">/</span>'.join(esc(b) for b in [
         x['type'], x['g'], x['iss'], x['dom'] and f'Registered in {x["dom"]}', x['isin']] if b)
@@ -270,10 +283,10 @@ def build(ctx):
         cell('3 years, a year', pct(x['r3'], 1), 'total return, USD'),
         cell('Beta, five years', 'n/a' if beta is None else f'{beta:.2f}', 'against the S&amp;P 500'),
         cell('Peer rank', f'{ctx["rank"]} of {ctx["rank_of"]}' if ctx['rank'] else 'n/a',
-             'US listed peers' if side(x) == 'US' else 'European peers')]) + '</div>')
+             'US listed peers' if side(x) == 'US' else 'UCITS peers')]) + '</div>')
     H.append(_verdict(ctx))
 
-    LEFT, RAIL = [], []
+    LEFT, RAIL, WIDE = [], [], []
     if live:
         risk_ctx = {'ccy': ctx.get('ccy'), 'bench_ok': ctx.get('bench') is not None, 'noun': 'the fund'}
         current = '5Y' if '5Y' in ctx['spans'] else ctx['spans'][-1]
@@ -288,11 +301,11 @@ def build(ctx):
                     'history for this fund, so the chart and drawdowns are missing. Everything else on the page comes '
                     'from the ETF screener and is unaffected.</div></div>')
     if ctx['peers'] and x['g'] not in ('Leveraged and inverse', 'Not classified'):
-        LEFT.append(f'<div class="card"><span class="src">MICS ETF screener</span><h2>Against its peers</h2>'
-                    f'<div class="sub">The best scored {"US listed" if side(x) == "US" else "European"} funds in '
+        WIDE.append(f'<div class="card wide"><span class="src">MICS ETF screener</span><h2>Against its peers</h2>'
+                    f'<div class="sub">The best scored {"US listed" if side(x) == "US" else "UCITS"} funds in '
                     f'{esc(x["g"])}. Returns are in US dollars.</div>{_peer_table(ctx["peers"], x["isin"])}</div>')
     if ctx['same']:
-        LEFT.append(f'<div class="card"><span class="src">MICS ETF screener</span><h2>Other funds on the same index</h2>'
+        WIDE.append(f'<div class="card wide"><span class="src">MICS ETF screener</span><h2>Other funds on the same index</h2>'
                     f'<div class="sub">{esc(x["ix"])}, cheapest first.</div>{_peer_table(ctx["same"])}</div>')
     lk = ctx['look']
     if lk['rows'] or fd['sectors']:
@@ -354,9 +367,9 @@ def build(ctx):
                 'Broad index': 'Plain market exposure, so it says little.'}.get(x['mk'], 'Says little about the fund itself.'))
         if x['mh'] else '<div class="body-text">None of the managers tracked by Dataroma holds this fund.'
         + ('' if x['type'] == 'US' else ' They report US holdings only, so a European fund would not appear.') + '</div>') + '</div>')
-    H.append('<div class="grid"><div>' + ''.join(LEFT) + '</div><div>' + ''.join(RAIL) + '</div></div>')
+    H.append('<div class="grid"><div>' + ''.join(LEFT) + '</div><div>' + ''.join(RAIL) + '</div></div>' + ''.join(WIDE))
     H.append(f'<div class="foot"><b>Sources.</b> TradingView export of {esc(ctx["as_of"])} through the MICS ETF screener: '
              f'cost, size, trading, returns, momentum, peers and the verdict. Dataroma, {esc(ctx["marquee_as_of"] or "n/a")}: '
-             f'superinvestor holdings. Yahoo, live: price history, risk, holdings and sectors. Yahoo lists only the ten '
+             f'superinvestor holdings. Yahoo, live: price history, risk, holdings and sectors. The S&amp;P 500 comparison uses SPY, so dividends count on both sides. Yahoo lists only the ten '
              f'largest holdings.</div></div>')
     return ''.join(H)
