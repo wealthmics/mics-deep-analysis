@@ -1441,9 +1441,86 @@ def run_company(ticker, isin, ccy):
     st.caption(f'Full screener with every filter: {FEED_BASE}/')
 
 
+# ---------------------------------------------------------------- the investor report ----
+def run_report(stocks, request_id):
+    """The full analysis of every company in a report, handed back to the screener."""
+    import urllib.parse
+    import report_feed as rf
+    st.markdown('<style>.block-container {padding-top:4.2rem !important; max-width:860px;}</style>',
+                unsafe_allow_html=True)
+    st.markdown('## Live deep analysis for the investor report')
+    items = rf.parse(stocks)
+    if not items:
+        st.error('No companies were passed. Start from the Investor report button on the screener.')
+        return
+    try:
+        feed = load_tv_feed()
+        stats_all = load_sector_stats().get('sectors', {})
+    except Exception as e:
+        st.error(f'The screener feed did not load ({e}). Try again in a minute.')
+        return
+    tools = {'price_risk': price_risk, 'dupont': dupont, 'quality_of_earnings': quality_of_earnings,
+             'capital_allocation': capital_allocation, 'per_share_growth': per_share_growth,
+             'percentile_of': percentile_of, 'series_of': series_of}
+
+    key = f'report:{stocks}'
+    if key not in st.session_state:
+        note = st.empty()
+        note.write(f'Running the full analysis on {len(items)} '
+                 f'{"company" if len(items) == 1 else "companies"}. Keep this tab open. You can go back '
+                 f'to the screener while it works.')
+        bar, log = st.progress(0.0), st.empty()
+        bench = load_benchmark()
+
+        def work(it):
+            fkey, tv = lookup(feed, isin=it['isin'], ticker=it['ticker'], ccy=it['ccy'])
+            if tv is None:
+                return {'error': 'not in the screener feed'}
+            isin, raw = real_isin(fkey, tv), str(tv.get('ticker') or it['ticker'] or '').strip().upper()
+            with rf.RESOLVE_LOCK:
+                res = (df_mod.resolve_isin(isin, expect_currency=tv.get('ccy')) if isin
+                       else df_mod.resolve_listing(raw, tv.get('name'), tv.get('ccy')))
+            symbol = (res or {}).get('symbol') or raw
+            data = rf.fetch(df_mod, symbol)
+            if not data or data.get('error') or (data.get('history') is None and data.get('financials') is None):
+                return {'error': 'Yahoo returned no accounts or prices', 'symbol': symbol}
+            ctx = rf.context(tv, isin, data, stats_all.get(tv.get('gics')) or {},
+                             compute_forensics(data, tv), bench, tools)
+            return rf.pack(ctx, data, symbol, tools)
+
+        def progress(n, total, it, result):
+            bar.progress(n / total)
+            log.write(f'{n} of {total} done. Last: {it["ticker"] or it["isin"]}'
+                      + (f', {result["error"]}' if result.get('error') else ''))
+
+        done = rf.run(items, work, progress)
+        for part in (note, bar, log):
+            part.empty()
+        st.session_state[key] = {
+            'type': 'mics-deep', 'run': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+            'feed_as_of': feed.get('as_of'), 'companies': done}
+    payload = dict(st.session_state[key], id=request_id or '')
+    done = payload['companies']
+    failed = [k.split('|')[0] for k, v in done.items() if v.get('error')]
+    st.success(f'{len(done) - len(failed)} of {len(done)} analysed.')
+    if failed:
+        st.warning('No live data for ' + ', '.join(failed) + '. Their pages will use the screener '
+                   'figures and say so. Reloading this tab tries again.')
+    u = urllib.parse.urlsplit(FEED_BASE)
+    sender = rf.handoff_html(payload, f'{u.scheme}://{u.netloc}')
+    if hasattr(st, 'iframe'):                 # the newer name; the older one is being removed
+        st.iframe(sender, height=60)
+    else:
+        import streamlit.components.v1 as components
+        components.html(sender, height=60)
+    st.download_button('Save the results file', json.dumps(payload, separators=(',', ':')),
+                       file_name=f'MICS_deep_analysis_{datetime.date.today():%Y-%m-%d}.json', mime='application/json')
+
+
 # The app's own modules, in the order they depend on each other.
 OWN_MODULES = ['risk', 'page', 'stages', 'cycle', 'deck', 'competitors', 'cycle_page',
-               'comp_exports', 'cycle_exports', 'exports', 'index_page', 'etf_page', 'etf_exports']
+               'comp_exports', 'cycle_exports', 'exports', 'index_page', 'etf_page', 'etf_exports',
+               'report_feed']
 
 
 def refresh_modules():
@@ -1475,6 +1552,9 @@ def refresh_modules():
 
 def main():
     refresh_modules()
+    if read_param('view') == 'report':
+        run_report(read_param('stocks'), read_param('id'))
+        return
     if read_param('view') == 'cycle':
         ticker, isin, ccy = read_link()
         if ticker or isin:
