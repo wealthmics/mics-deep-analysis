@@ -94,3 +94,22 @@ def test_one_failure_never_stops_the_rest():
 def test_handoff_cannot_break_out_of_the_script():
     h = rf.handoff_html({'type': 'mics-deep', 'x': '</script><b>'}, 'https://wealthmics.github.io')
     assert h.count('</script>') == 1
+
+
+class Reply:
+    def __init__(self, codes):
+        self.codes = codes
+
+    def get(self, url, params):
+        return self
+
+    def json(self):
+        return {'timeseries': {'result': [{'meta': {}, 'annualTotalRevenue': [None] + [{'currencyCode': c} for c in self.codes]}]}}
+
+
+def test_accounts_currency_is_never_the_trading_currency():
+    assert rf.accounts_currency('GFI.JO', {'currency': 'ZAc'}, Reply(['USD', 'USD'])) == 'USD'
+    assert rf.accounts_currency('GFI.JO', {'currency': 'ZAc'}, Reply([])) is None
+    assert rf.accounts_currency('NG.L', {'currency': 'GBp', 'financialCurrency': 'GBP'}, Reply([])) == 'GBP'
+    _, out = packed(fake())
+    assert out['ccy'] is None

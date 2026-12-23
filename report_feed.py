@@ -51,6 +51,32 @@ def fetch(df_mod, symbol):
     return data
 
 
+def accounts_currency(symbol, info, session=None):
+    """The currency the accounts are written in, or None when Yahoo does not say.
+
+    Never the trading currency: Gold Fields trades in South African cents and BW LPG in
+    kroner, and both report in US dollars. Yahoo often holds back the profile that names it on
+    a hosted app, but every line of the accounts carries its own currency code, so that is
+    read first.
+    """
+    try:
+        if session is None:
+            import yfinance as yf
+            session = yf.Ticker(symbol)._data
+        now = int(time.time())
+        r = session.get(url=f'https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}',
+                        params={'symbol': symbol, 'type': 'annualTotalRevenue,annualNetIncome',
+                                'period1': now - 6 * 366 * 86400, 'period2': now})
+        codes = [row.get('currencyCode') for block in r.json()['timeseries']['result']
+                 for k, rows in block.items() if k.startswith('annual') for row in (rows or []) if row]
+        codes = [c for c in codes if c]
+        if codes:
+            return codes[-1]
+    except Exception as e:
+        print(f'No accounts currency from the statements of {symbol}: {e.__class__.__name__}')
+    return (info or {}).get('financialCurrency') or None
+
+
 def context(tv, isin, data, stats, forensics, bench, tools):
     """The same context app.render builds, without drawing a page."""
     import risk as rk
@@ -100,7 +126,7 @@ def years(data, tools):
     return out[-5:]
 
 
-def pack(ctx, data, symbol, tools):
+def pack(ctx, data, symbol, tools, currency=None):
     import exports as xp
     sc = xp.verdict(ctx)
     good, bad, check = xp.reading(ctx)
@@ -133,7 +159,7 @@ def pack(ctx, data, symbol, tools):
                   **{k: (sc['pillars'].get(n) or {}).get('score') for k, n in
                      (('q', 'Quality'), ('f', 'Financial strength'), ('v', 'Valuation'), ('m', 'Momentum'), ('g', 'Signals'))}},
         'momentum': (sc.get('momentum') or {}).get('stage'),
-        'years': years(data, tools), 'ccy': info.get('financialCurrency') or info.get('currency'),
+        'years': years(data, tools), 'ccy': currency or info.get('financialCurrency'),
         'growth': ctx['per_share'], 'cash': {'from': capital.get('period_from'), 'to': capital.get('period_to'),
                                              'cfo': capital.get('cumulative_cfo'), 'uses': (capital.get('uses') or [])[:4]},
         'quality': xp.plain(ctx['qoe_verdict']), 'checks': [list(r[:3]) for r in xp.scores(ctx)],

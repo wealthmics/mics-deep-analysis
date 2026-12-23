@@ -1486,7 +1486,7 @@ def run_report(stocks, request_id):
                 return {'error': 'Yahoo returned no accounts or prices', 'symbol': symbol}
             ctx = rf.context(tv, isin, data, stats_all.get(tv.get('gics')) or {},
                              compute_forensics(data, tv), bench, tools)
-            return rf.pack(ctx, data, symbol, tools)
+            return rf.pack(ctx, data, symbol, tools, rf.accounts_currency(symbol, data.get('info')))
 
         def progress(n, total, it, result):
             bar.progress(n / total)
