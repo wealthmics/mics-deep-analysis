@@ -38,7 +38,10 @@ def funds(feed):
 
 
 def yahoo_symbol(fund):
-    """Yahoo's symbol where it follows from the listing. None means look the ISIN up."""
+    """Yahoo's symbol, worked out by the screener from the fund's US, London or Xetra line.
+    None means look the ISIN up."""
+    if fund.get('ys'):
+        return fund['ys']
     t = str(fund['t'])
     if fund['type'] == 'US':
         return t.replace('.', '-')

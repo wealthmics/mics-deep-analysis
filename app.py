@@ -1470,6 +1470,8 @@ def main():
             render_cycle_home()
         return
     if read_param('view') == 'etf':
+        # keep the masthead links clear of Streamlit's own toolbar
+        st.markdown('<style>.block-container {padding-top:4.2rem !important;}</style>', unsafe_allow_html=True)
         ticker, isin, _ = read_link()
         if ticker or isin:
             run_etf(isin, ticker)
