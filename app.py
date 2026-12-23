@@ -1509,10 +1509,10 @@ def run_report(stocks, request_id):
     u = urllib.parse.urlsplit(FEED_BASE)
     sender = rf.handoff_html(payload, f'{u.scheme}://{u.netloc}')
     if hasattr(st, 'iframe'):                 # the newer name; the older one is being removed
-        st.iframe(sender, height=60)
+        st.iframe(sender, height=70)
     else:
         import streamlit.components.v1 as components
-        components.html(sender, height=60)
+        components.html(sender, height=70)
     st.download_button('Save the results file', json.dumps(payload, separators=(',', ':')),
                        file_name=f'MICS_deep_analysis_{datetime.date.today():%Y-%m-%d}.json', mime='application/json')
 

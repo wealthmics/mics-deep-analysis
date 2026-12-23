@@ -175,7 +175,7 @@ def handoff_html(payload, origin):
     """Posts the result to the tab that opened this one, and only to the screener's own address.
     It repeats until the screener confirms, because the tab may still be busy."""
     body = json.dumps(payload, separators=(',', ':')).replace('<', '\\u003c')
-    return """<div id="s" style="font:600 15px Segoe UI,Arial,sans-serif;color:#000">Sending the results to the screener...</div>
+    return """<style>body{margin:0}</style><div id="s" style="font:600 15px Segoe UI,Arial,sans-serif;color:#000;background:#fff;border-radius:6px;padding:12px 14px">Sending the results to the screener...</div>
 <script>
 const D=__BODY__, TO=__ORIGIN__, s=document.getElementById('s');
 const targets=()=>{ const out=[]; let w=window; for(let i=0;i<6;i++){ try{ if(w.opener) out.push(w.opener); }catch(e){} if(w===w.parent) break; w=w.parent; } return out; };
