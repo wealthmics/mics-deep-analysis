@@ -57,6 +57,9 @@ st.markdown("""
 FEED_BASE = "https://wealthmics.github.io/Stock-Screener"
 STOCKS_URL = f"{FEED_BASE}/stocks.json"
 SECTOR_URL = f"{FEED_BASE}/sector_stats.json"
+# Published by etf_screener.py in the ETF-Screener repo. Change this if that repo is renamed.
+ETF_BASE = "https://wealthmics.github.io/ETF-Screener"
+ETF_URL = f"{ETF_BASE}/etfs.json"
 
 # how a metric should be read, so the page can colour and rank it correctly
 HIGHER_IS_BETTER = {
@@ -656,6 +659,16 @@ def render_landing(st, feed, sector_stats, screener_url=FEED_BASE):
                 unsafe_allow_html=True)
     index_picker('land')
 
+    st.markdown(pg.section('Analyse an ETF', 'US listed funds, UCITS and ETCs'), unsafe_allow_html=True)
+    e1, e2 = st.columns([4, 1])
+    e1.markdown(pg.lede('Every fund scored against its own peer group on cost, strength, momentum, risk and '
+                        'return, holdings and flows, with a UCITS alternative for US funds.'),
+                unsafe_allow_html=True)
+    if e2.button('Open ETF analysis', key='land_etf', use_container_width=True):
+        st.query_params.clear()
+        st.query_params['view'] = 'etf'
+        st.rerun()
+
     st.markdown(pg.section('Somewhere to start',
                            'paste any ISIN below into the box above'),
                 unsafe_allow_html=True)
@@ -846,6 +859,158 @@ def run_index(key):
     st.divider()
     st.markdown(pg_section_html('Analyse another index'), unsafe_allow_html=True)
     index_picker('again')
+
+
+# ---------------------------------------------------------------- ETFs ------------------
+@st.cache_resource(ttl=3600, show_spinner=False)
+def load_etfs():
+    """The ETF screener's feed and its funds by ISIN. Shared between visitors: it is large and
+    nothing on the page changes it."""
+    import etf_page as ep
+    feed = fetch_feed(ETF_URL, timeout=60)
+    feed['screener'] = ETF_BASE + '/'
+    return feed, ep.funds(feed)
+
+
+@st.cache_data(ttl=3600 * 6, show_spinner=False)
+def load_yahoo_map():
+    """ISIN to Yahoo symbol, kept by the stock screener. Used to match fund holdings."""
+    try:
+        return fetch_feed(f'{FEED_BASE}/data/yahoo_symbols.json')
+    except Exception:
+        return {}
+
+
+def open_etf(isin):
+    st.query_params.clear()
+    st.query_params['view'] = 'etf'
+    if isin:
+        st.query_params['isin'] = isin
+    st.rerun()
+
+
+def etf_or_stop():
+    try:
+        return load_etfs()
+    except Exception as e:
+        st.error(f'The ETF feed did not load ({e}). The ETF-Screener repo publishes it at {ETF_URL}, so check '
+                 f'that its build has run and that GitHub Pages is on.')
+        st.stop()
+
+
+def search_etfs(by_isin, query, limit=12):
+    words = query.strip().lower().split()
+    if not words:
+        return []
+    exact, rest = [], []
+    for x in by_isin.values():
+        if query.strip().lower() in (str(x['t']).lower(), x['isin'].lower()):
+            exact.append(x)
+        elif all(w in f"{x['t']} {x['n']} {x['ix'] or ''}".lower() for w in words):
+            rest.append(x)
+    size = lambda x: -(x['aum'] or 0)
+    return (sorted(exact, key=size) + sorted(rest, key=size))[:limit]
+
+
+def etf_search(by_isin, key):
+    import page as pg
+    q = st.text_input('Ticker, fund name, index or ISIN', placeholder='VOO, CSPX, gold, MSCI India, IE00B5BMR087',
+                      key=f'{key}_etfq', label_visibility='collapsed')
+    if not q:
+        return
+    hits = search_etfs(by_isin, q)
+    if not hits:
+        st.info(f'No fund matches "{q}".')
+    for x in hits:
+        c = st.columns([4, 2.4, 1.6, 1.6, 1.4])
+        star = ' \u2605' if x['mh'] else ''
+        c[0].markdown(f"**{x['t']}**{star} ({x['type']})  \n{x['n']}")
+        c[1].markdown(f"{x['g']}  \n{x['v']}" + ('' if x['sc'] is None else f", {x['sc']}"))
+        c[2].markdown(f"{pg.f(x['cost'])}%  \ncost a year" if x['cost'] is not None else 'n/a  \ncost a year')
+        c[3].markdown(f"\\${pg.f(x['aum'], 'money')}  \nassets" if x['aum'] else 'n/a  \nassets')
+        if c[4].button('Analyse', key=f"{key}_etf_{x['isin']}", use_container_width=True):
+            open_etf(x['isin'])
+
+
+def render_etf_home():
+    import page as pg
+    feed, by_isin = etf_or_stop()
+    st.markdown(pg.CSS, unsafe_allow_html=True)
+    st.markdown(
+        '<div class="an"><div class="mast"><div><div class="eyebrow">MICS International, internal research</div>'
+        f'<h1>ETF analysis</h1><div class="meta">{len(by_isin):,} funds, ETF data {pg.esc(feed.get("as_of"))}</div>'
+        f'</div><div class="quote"><div class="eyebrow"><a class="back" href="{ETF_BASE}/" target="_blank">ETF screener</a>'
+        ' &nbsp; <a class="back" href="?" target="_self">Company search</a></div></div></div></div>',
+        unsafe_allow_html=True)
+    st.markdown(pg.section('Find a fund'), unsafe_allow_html=True)
+    etf_search(by_isin, 'home')
+    st.markdown(pg.section('Highest scored', 'rated funds with at least $500m in assets'), unsafe_allow_html=True)
+    tabs = st.tabs(['US listed', 'UCITS', 'Held by superinvestors'])
+    good = sorted((x for x in by_isin.values() if x['sc'] is not None and (x['aum'] or 0) >= 5e8),
+                  key=lambda x: -x['sc'])
+    sets = [[x for x in good if x['type'] == 'US'][:15], [x for x in good if x['type'] == 'UCITS'][:15],
+            sorted((x for x in by_isin.values() if x['mk'] == 'Specific exposure'),
+                   key=lambda x: -(x['mt'] or 0))[:15]]
+    for tab, rows in zip(tabs, sets):
+        with tab:
+            st.dataframe(pd.DataFrame([{
+                'Ticker': x['t'], 'Fund': x['n'], 'Peer group': x['g'], 'Verdict': x['v'], 'Score': x['sc'],
+                'Cost %': x['cost'], 'Assets': pg.f(x['aum'], 'money'), '3 years % a year': x['r3'],
+                'Momentum': x['stage'], 'ISIN': x['isin']} for x in rows]), use_container_width=True, hide_index=True)
+    st.caption(f'Every fund and filter: {ETF_BASE}/')
+
+
+def run_etf(isin, ticker):
+    import etf_page as ep
+    feed, by_isin = etf_or_stop()
+    fund = by_isin.get((isin or '').upper())
+    if fund is None and ticker:
+        same = [x for x in by_isin.values() if str(x['t']).upper() == ticker.upper()]
+        fund = max(same, key=lambda x: (x['type'] == 'US', x['aum'] or 0)) if same else None
+    if fund is None:
+        st.warning(f'{isin or ticker} is not in the ETF feed.')
+        render_etf_home()
+        return
+    with st.spinner(f'Loading {fund["t"]}...'):
+        symbol, hist = ep.yahoo_symbol(fund), None
+        if symbol:
+            hist = load_history(symbol)
+        if hist is None:                      # the listing Yahoo files under this ISIN
+            found = df_mod.resolve_isin(fund['isin'], expect_currency=fund['ccy']) or {}
+            if found.get('symbol'):
+                symbol, hist = found['symbol'], load_history(found['symbol'])
+        profile = load_fund(symbol) if symbol else {}
+        try:
+            stocks = load_tv_feed()
+        except Exception:
+            stocks = {}
+        ctx = ep.compute(fund, feed, by_isin, symbol, hist, profile, load_benchmark(), stocks, load_yahoo_map())
+    html = ep.build(ctx)
+    st.markdown(html, unsafe_allow_html=True)
+    stem = f'MICS_{re.sub(r"[^A-Za-z0-9]+", "-", str(fund["t"])).strip("-")}_ETF_{datetime.date.today():%Y-%m-%d}'
+    c1, c2, c3 = st.columns(3)
+    try:
+        import etf_exports as ex
+        c1.download_button('Excel workbook', ex.build_xlsx(ctx), file_name=stem + '.xlsx',
+                           mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                           use_container_width=True)
+        c2.download_button('PowerPoint', ex.build_pptx(ctx), file_name=stem + '.pptx',
+                           mime='application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                           use_container_width=True)
+    except Exception as e:                    # an export must never take the page down
+        c1.caption(f'Excel and PowerPoint exports are unavailable: {e}')
+    report = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+              f'<title>{html_escape(fund["n"])}</title></head><body>' + html + '</body></html>')
+    c3.download_button('Printable page (HTML)', report, file_name=stem + '.html', mime='text/html',
+                       use_container_width=True)
+    st.divider()
+    st.markdown(pg_section_html('Analyse another fund'), unsafe_allow_html=True)
+    etf_search(by_isin, 'again')
+
+
+def html_escape(text):
+    import page as pg
+    return pg.esc(text)
 
 
 def pg_section_html(title):
@@ -1265,7 +1430,7 @@ def run_company(ticker, isin, ccy):
 
 # The app's own modules, in the order they depend on each other.
 OWN_MODULES = ['risk', 'page', 'stages', 'cycle', 'deck', 'competitors', 'cycle_page',
-               'comp_exports', 'cycle_exports', 'exports']
+               'comp_exports', 'cycle_exports', 'exports', 'index_page', 'etf_page', 'etf_exports']
 
 
 def refresh_modules():
@@ -1303,6 +1468,13 @@ def main():
             run_cycle(ticker, isin, ccy)
         else:
             render_cycle_home()
+        return
+    if read_param('view') == 'etf':
+        ticker, isin, _ = read_link()
+        if ticker or isin:
+            run_etf(isin, ticker)
+        else:
+            render_etf_home()
         return
     index_key = read_param('index')
     if index_key:
