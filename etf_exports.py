@@ -42,6 +42,9 @@ def snapshot(ctx):
          ('3 years a year, USD', ep.pct(x['r3'], 1)), ('5 years a year, USD', ep.pct(x['r5'], 1)),
          ('Yield', ep.pct(x['yld'], 2)), ('Top 10 weight', ep.pct(x['top'], 1)), ('Momentum', x['stage'] or 'n/a'),
          ('Superinvestors holding it', f'{x["mh"]}, {x["mk"]}' if x['mh'] else 'None')]
+    if x.get('hb'):
+        r.append(('Largest holders, % of their portfolio' if len(x['hb']) > 2 else 'Held by, % of their portfolio',
+                  ep.held_by(x, 2)))
     if ctx['alt']:
         r.append((f'{ctx["alt"]["type"]} alternative', f'{ctx["alt"]["t"]}, {x["altk"].lower()}'))
     return r
@@ -117,9 +120,9 @@ def build_xlsx(ctx):
     if ctx['same']:
         sheet('Same index', cols, [line(p) for p in ctx['same']], wid, fmt=nf)
     if ctx['look']['rows']:
-        sheet('Holdings', ['Symbol', 'Holding', 'Weight %', 'Superinvestor held'],
-              [[h['symbol'], h['name'], h['weight'], 'Yes' if h['stock'] and h['stock'].get('marquee') else ''] for h in ctx['look']['rows']],
-              [14, 44, 10, 20], fmt={3: '0.0'})
+        sheet('Holdings', ['Symbol', 'Holding', 'Weight %', 'Superinvestor held', 'Held by, % of their portfolio'],
+              [[h['symbol'], h['name'], h['weight'], 'Yes' if h['stock'] and h['stock'].get('marquee') else '', ep.pg.holders_text(h['stock'])] for h in ctx['look']['rows']],
+              [14, 44, 10, 20, 90], fmt={3: '0.0'})
     rows = window_rows(ctx)
     if rows:
         sheet('Risk', ['Window', 'Change %', 'Against S&P 500, points', 'Worst fall %', 'Volatility %', 'Beta'], rows, [10, 12, 24, 14, 14, 9], fmt={2: '0.0', 3: '0.0', 4: '0.0', 5: '0.0', 6: '0.00'})

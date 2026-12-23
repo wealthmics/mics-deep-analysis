@@ -629,6 +629,8 @@ def render_landing(st, feed, sector_stats, screener_url=FEED_BASE):
             # be dismissed, on every row, whether or not it was the thing being looked for.
             flag = ' \u2605' if e.get('marquee') else ''
             row[0].markdown(f"**{e.get('ticker')}**{flag}  \n{e.get('name')}")
+            if e.get('marquee_holders'):
+                row[0].caption('Held by ' + pg.holders_text(e, 3))
             row[1].markdown(f"{e.get('gics') or ''}  \n{e.get('country') or ''}")
             row[2].markdown(f"{pg.f(e.get('mcap'), 'money')}  \nmarket cap")
             row[3].markdown(f"P/E {pg.f(e.get('pe'), 'x')}  \nROE {pg.f(e.get('roe'), 'pct')}")
@@ -686,6 +688,8 @@ def render_landing(st, feed, sector_stats, screener_url=FEED_BASE):
                 r['P/E'] = pg.f(e.get('pe'), 'x')
             if extra_key != 'roe':
                 r['ROE'] = pg.f(e.get('roe'), 'pct')
+            if extra_key.startswith('marquee'):
+                r['Held by'] = pg.holders_text(e)
             r['Market cap'] = pg.f(e.get('mcap'), 'money')
             r['ISIN'] = real_isin(isin, e) or ''
             out.append(r)
@@ -933,6 +937,7 @@ def etf_search(by_isin, key):
 
 
 def render_etf_home():
+    import etf_page as ep
     import page as pg
     feed, by_isin = etf_or_stop()
     st.markdown(pg.CSS, unsafe_allow_html=True)
@@ -956,7 +961,8 @@ def render_etf_home():
             st.dataframe(pd.DataFrame([{
                 'Ticker': x['t'], 'Fund': x['n'], 'Peer group': x['g'], 'Verdict': x['v'], 'Score': x['sc'],
                 'Cost %': x['cost'], 'Assets': pg.f(x['aum'], 'money'), '3 years % a year': x['r3'],
-                'Momentum': x['stage'], 'ISIN': x['isin']} for x in rows]), use_container_width=True, hide_index=True)
+                'Momentum': x['stage'], **({'Held by': ep.held_by(x)} if tab is tabs[2] else {}),
+                'ISIN': x['isin']} for x in rows]), use_container_width=True, hide_index=True)
     st.caption(f'Every fund and filter: {ETF_BASE}/')
 
 

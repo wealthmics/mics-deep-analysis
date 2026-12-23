@@ -157,7 +157,8 @@ def reading(ctx):
     return [plain(x) for x in s], [plain(x) for x in c], [plain(x) for x in v]
 
 
-def valuation_rows(ctx):
+def valuation_rows(ctx, holders=None):
+    """holders: how many superinvestors to name, all of them when None."""
     info = ctx['info']
     rows = []
     for k, lbl in (('enterpriseToEbitda', 'EV / EBITDA'), ('priceToBook', 'Price / book'),
@@ -174,6 +175,12 @@ def valuation_rows(ctx):
     if tv.get('marquee'):
         rows.append(('Superinvestors holding', fnum(tv.get('marquee_investors'), 'int'),
                      f'Dataroma, {tv.get("_marquee_as_of", "")}'))
+        names = tv.get('marquee_holders') or []
+        for h in names[:holders]:
+            rows.append((h['name'], fnum(h.get('pct'), 'pct'), 'Share of that portfolio'
+                         + (f', {h["activity"]}' if h.get('activity') else '')))
+        if holders is not None and len(names) > holders:
+            rows.append((f'and {len(names) - holders} more superinvestors', '', 'Listed in the Excel export'))
     if info.get('targetMeanPrice'):
         ypx = pg._yahoo_price(info, tv)
         up = (info['targetMeanPrice'] / ypx - 1) * 100 if ypx else None
@@ -451,7 +458,7 @@ def build_xlsx(ctx):
     # ---- Valuation and ownership
     vr = valuation_rows(ctx)
     if vr:
-        ws = sheet('Valuation and ownership', widths=(30, 22, 26))
+        ws = sheet('Valuation and ownership', widths=(52, 22, 48))
         r = title(ws, 'Valuation, ownership and the analyst view', '')
         table(ws, r, ['Measure', 'Value', 'Source'], vr, aligns=['left', 'right', 'left'])
 
@@ -758,11 +765,11 @@ def build_pptx(ctx):
                                            for i, t in enumerate(lines)], size=11, color=NAVY)
 
     # 7. valuation and ownership
-    vr = valuation_rows(ctx)
+    vr = valuation_rows(ctx, holders=max(0, min(8, 12 - len(valuation_rows(ctx, holders=0)))))
     if vr:
         s = content('Valuation, ownership and the analyst view')
         rows = [['Measure', 'Value', 'Source']] + [list(x) for x in vr]
-        table(s, X0, 1.5, [3.4, 2.2, 2.6], rows, size=11, rowh=0.36, aligns=['l', 'r', 'l'])
+        table(s, X0, 1.5, [5.4, 1.8, 4.0], rows, size=11, rowh=0.36, aligns=['l', 'r', 'l'])
 
     # 8. verdict
     sc = verdict(ctx)

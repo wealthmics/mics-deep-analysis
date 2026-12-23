@@ -457,6 +457,14 @@ def read(text):
     return f'<div class="read">{text}</div>'
 
 
+def holders_text(tv, top=None):
+    """'Manager (12.3%); Manager (4.0%)', with names exactly as extracted from Dataroma."""
+    rows = (tv or {}).get('marquee_holders') or []
+    out = '; '.join(h['name'] + ('' if h.get('pct') is None else f' ({h["pct"]:.1f}%)')
+                    for h in rows[:top])
+    return out + (f'; and {len(rows) - top} more' if top and len(rows) > top else '')
+
+
 def esc(text):
     return (str(text).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
             if text is not None else '')
@@ -1416,6 +1424,10 @@ def build(tv, isin, yf_data, stats, forensics, resolution, risk, dupont_rows, qo
                        f'<span class="v num">{f(hold)}</span></div>'
                        f'<div class="kv"><span class="k">Holders are</span>'
                        f'<span class="v num {cls}">{minus(f(gap, "pct"))}</span></div>')
+        for h in tv.get('marquee_holders') or []:
+            act = f'<span class="per">{esc(h["activity"])}</span>' if h.get('activity') else ''
+            rows_m += (f'<div class="kv"><span class="k">{esc(h["name"])}{act}</span>'
+                       f'<span class="v num">{f(h.get("pct"), "pct")}</span></div>')
         rows_m += (f'<div class="kv"><span class="k">Cleared the screen</span>'
                    f'<span class="v">{"Yes" if tv.get("screened") else "No"}</span></div>')
 
@@ -1441,7 +1453,7 @@ def build(tv, isin, yf_data, stats, forensics, resolution, risk, dupont_rows, qo
              f'{esc(tv.get("_marquee_as_of",""))}</span>'
              f'<h2>Superinvestor ownership</h2>'
              f'<div class="sub">Discretionary managers who file 13F, as tracked by '
-             f'Dataroma</div>{rows_m}{H_note}</div>')
+             f'Dataroma{". The figure beside each name is the share of that portfolio" if tv.get("marquee_holders") else ""}</div>{rows_m}{H_note}</div>')
 
     pos_rows = []
     sp = info.get('shortPercentOfFloat')

@@ -142,6 +142,11 @@ def compute(fund, feed, by_isin, symbol, hist, profile, bench, stocks=None, yaho
     return ctx
 
 
+def held_by(x, top=None):
+    """Who holds the fund, from the ETF feed. Names exactly as extracted from Dataroma."""
+    return pg.holders_text({'marquee_holders': [{'name': h[0], 'pct': h[1]} for h in x.get('hb') or []]}, top)
+
+
 def money(v):
     return 'n/a' if v is None else '$' + f(v, 'money')
 
@@ -313,7 +318,7 @@ def build(ctx):
         body = ''
         for h in lk['rows'][:10]:
             e = h['stock']
-            star = ' <span style="color:#bf8f00" title="Superinvestor held">&#9733;</span>' if e and e.get('marquee') else ''
+            star = ' <span style="color:#bf8f00" title="' + esc(pg.holders_text(e) or 'Superinvestor held') + '">&#9733;</span>' if e and e.get('marquee') else ''
             q = '' if not e else (f'?ticker={esc(e.get("ticker"))}&amp;ccy={esc(e.get("ccy"))}'
                                   + ('' if str(h['key']).startswith('TV:') else f'&amp;isin={esc(h["key"])}'))
             name = f'<a class="back" href="{q}" target="_self">{esc(h["name"])}</a>' if q else esc(h['name'])
@@ -336,7 +341,7 @@ def build(ctx):
                 f'<div class="bp"></div></div>' for z in fd['sectors']) + '</div>')
         LEFT.append(f'<div class="card"><span class="src y">Yahoo, {esc(ctx["symbol"] or "")}</span><h2>What the fund holds</h2>'
                     f'<div class="sub">Its largest holdings, then the split by sector. A star marks a stock held by '
-                    f'superinvestors. Click a name for its own analysis.</div>{body}{sec}'
+                    f'superinvestors; point at it to see who. Click a name for its own analysis.</div>{body}{sec}'
                     + (read(esc(say)) if say else '') + '</div>')
 
     a = ctx['alt']
@@ -362,6 +367,7 @@ def build(ctx):
                 + note(f'Index: {esc(x["ix"] or "not given")}.') + '</div>')
     RAIL.append('<div class="card"><h2>Superinvestors</h2>' + (
         kv('Holding this fund', x['mh']) + kv('Largest position', pct(x['mt'], 1)) + kv('Reading', esc(x['mk']))
+        + ''.join(kv(esc(h[0]), pct(h[1], 1)) for h in x.get('hb') or [])
         + note({'Specific exposure': 'A deliberate choice of this market or theme.',
                 'Cash parking': 'A place to hold cash, not a market view.',
                 'Broad index': 'Plain market exposure, so it says little.'}.get(x['mk'], 'Says little about the fund itself.'))
